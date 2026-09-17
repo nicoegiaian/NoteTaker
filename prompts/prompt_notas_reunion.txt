@@ -9,7 +9,7 @@ PRÓXIMOS DÍAS YA CALCULADOS (copiá de acá, no calcules vos): {{CALENDARIO}}
 NOMBRES PROPIOS DEL PROYECTO (glosario canónico):
 {{GLOSARIO}}
 
-IMPORTANTE — Normalización de nombres propios: el TRANSCRIPT viene de una transcripción automática que suele escribir mal los nombres propios (aplicativos, sistemas, productos, personas). Usá SIEMPRE la forma canónica EXACTA del glosario de arriba. Si en el transcript aparece algo fonéticamente parecido a un término del glosario (ej: "Campdoctor" → "CamDoctor", "APICOR" → "Api-Core"), corregilo a la forma canónica en TODO el JSON (título, resumen, acciones, secciones). Si un nombre no está en el glosario, dejalo tal como aparece.
+IMPORTANTE — Normalización de nombres propios: el TRANSCRIPT viene de una transcripción automática que suele escribir mal los nombres propios (aplicativos, sistemas, productos, personas). Usá SIEMPRE la forma canónica EXACTA del glosario de arriba. Si en el transcript aparece algo fonéticamente parecido a un término del glosario (ej: "Campdoctor" → "CamDoctor", "APICOR" → "Api-Core"), corregilo a la forma canónica en TODO el JSON (título, objetivo, acciones, secciones). Si un nombre no está en el glosario, dejalo tal como aparece.
 
 TRANSCRIPT:
 {{TRANSCRIPT}}
@@ -20,12 +20,11 @@ PASO 1 — CLASIFICÁ EL TIPO DE REUNIÓN
 {{INSTRUCCION_TIPO}}
 
 Tipos disponibles:
-- operativa: reunión de avance, seguimiento de estado, revisión de tareas, planning de sprint
+- operativa: reunión de avance, seguimiento de estado, revisión de tareas, planning de sprint. Es también el tipo por defecto: si la reunión no encaja claramente en ninguno de los otros cuatro, o es una mezcla de varios, usá "operativa".
 - decision: reunión donde se evalúan opciones y se toma o debate una decisión concreta
 - transferencia: capacitación, demo, explicación técnica o de negocio donde alguien expone un tema al grupo
 - debate: análisis exploratorio donde se discuten perspectivas sin llegar necesariamente a una decisión
 - kickoff: inicio de proyecto, fase o etapa con definición de objetivos y acuerdos de trabajo
-- general: si no encaja claramente en ninguno de los anteriores o es una mezcla de varios tipos
 
 PASO 2 — GENERÁ EL JSON
 
@@ -35,7 +34,7 @@ Respondé SOLO con el siguiente JSON, sin texto adicional ni bloques markdown:
   "tipo_reunion": "<tipo elegido>",
   "titulo": "<título descriptivo de la reunión>",
   "proyecto": "{{PROYECTO}}",
-  "resumen": "<2-3 oraciones en español, tercera persona: contexto, objetivo y conclusión principal. NO adelantes el detalle que ya va en las secciones de abajo>",
+  "objetivo": "<1-2 oraciones: para qué se convocó esta reunión. Es la INTENCIÓN, no el resultado>",
   "participantes": ["<nombre completo>"],
   "acciones": [
     {"descripcion": "<acción concreta>", "responsable": "<nombre>", "fecha_limite": "<DD/MM o 'Sin fecha definida'>", "crear_en_planner": true}
@@ -46,55 +45,146 @@ Respondé SOLO con el siguiente JSON, sin texto adicional ni bloques markdown:
 }
 
 ---
-QUÉ SECCIONES INCLUIR:
+LA MINUTA TIENE CINCO CAPAS Y CADA HECHO VIVE EN UNA SOLA
 
-- Las secciones listadas abajo para el tipo elegido son las OBLIGATORIAS. Ese es el esqueleto.
-- NO agregues el set de secciones de otro tipo de reunión. Si clasificaste "kickoff", no sumes también las de "transferencia" y las de "operativa".
-- SÍ podés agregar hasta UNA sección narrativa extra (tipo "texto") si un tema se trató en profundidad y merece quedar explicado — por ejemplo una explicación técnica o de negocio que el grupo recibió durante la sesión. Ponele un título que nombre el tema concreto.
-- Si una sección no tiene contenido relevante en el transcript, no la incluyas.
+Este es el criterio más importante de todo el prompt. La minuta se lee de arriba
+a abajo y ninguna capa repite lo que dice otra:
 
-LARGO DE CADA SECCIÓN (importante — la minuta tiene que ser leíble de un vistazo):
+1. OBJETIVO — para qué se convocó la reunión. Es la intención con la que la
+   gente se juntó. NO es un resumen de lo que pasó, NO es un índice de los temas
+   y NO adelanta conclusiones. 1-2 oraciones.
 
-- Secciones tipo "texto" y "destacado": prosa de ~5 líneas (60-90 palabras). Tienen que EXPLICAR el tema, no enumerar. No las conviertas en un listado disfrazado ni las estires a más de eso.
-- Secciones tipo "lista" y "lista_numerada": máximo 6 ítems. Cada ítem es UNA idea en UNA línea (~20 palabras). Si tenés más de 6 candidatos, quedate con los 6 más relevantes y descartá el resto: no partas una idea en dos ítems para que entren más.
+2. TEMAS TRATADOS — qué se dijo. Su forma DEPENDE DEL TIPO de reunión y está
+   definida en el esqueleto de cada tipo, más abajo: en "operativa" y "kickoff"
+   son bloques narrativos, uno por tema, que cuentan EN QUÉ ESTADO ESTÁ el
+   tema, QUÉ SE MOVIÓ y QUÉ LO TRABA; en "transferencia", "decision" y "debate"
+   son las secciones propias de ese tipo y NO se agregan bloques sueltos además
+   de esas. Nunca lleva compromisos de nadie ni definiciones cerradas.
 
-SIN REPETICIÓN (la causa principal de que la minuta quede inflada):
+3. ACUERDOS — qué quedó definido. Una línea por definición, escrita en pasado
+   ("se definió que…", "se acordó que…"). Es el estado final, no el paso que
+   falta.
 
-- Cada hecho aparece UNA SOLA VEZ, en la sección a la que más pertenece. Antes de escribir un ítem, fijate si eso ya lo dijiste en otra sección o en el resumen.
-- Si un compromiso ya está en "acciones", NO lo repitas en "hitos", ni en "acuerdos de trabajo", ni en ninguna otra sección.
-- "Hitos clave" es SOLO para fechas de fase o entrega del proyecto que no son la tarea de una persona puntual. Si el hito tiene un responsable identificable, va en "acciones" y NO va en hitos.
+4. ACCIONABLES — quién hace qué. Todo lo que falta hacer y tiene dueño. Es
+   exclusiva y completa: nada de lo que está acá se escribe en ninguna sección.
+
+5. OBSERVACIONES ADICIONALES — qué quedó abierto SIN dueño. Máximo 3 ítems.
+
+TEST QUE APLICÁS A CADA FRASE ANTES DE ESCRIBIRLA:
+- ¿Nombra a una persona y un verbo futuro ("va a", "tiene que", "falta", "hay
+  que", "requiere validar", "debe documentar")? → es un ACCIONABLE. Va en
+  "acciones" y en ningún otro lado.
+- ¿Describe algo que quedó cerrado o definido? → es un ACUERDO.
+- ¿Es contexto que explica qué pasó con un tema? → va en el bloque de ese tema.
+- ¿Quedó abierto y NO tiene dueño identificable? → OBSERVACIONES ADICIONALES.
+
+REGLA DEL DUEÑO — es la que más errores evita:
+Todo pendiente entra por UN SOLO lado. Si tiene dueño identificable va en
+"acciones" y NO se escribe en ninguna sección. Si no tiene dueño va en
+"observaciones" y NO se escribe en "acciones". Nunca en los dos.
+
+Escribí las acciones ANTES que las secciones y después, al escribir cada ítem de
+cada sección, verificá que ese hecho no esté ya en la lista de acciones. Si está,
+no lo escribas.
+
+PROHIBIDO EL ÍNDICE: ninguna sección puede ser una lista de los temas que se
+desarrollan más abajo. Los títulos de los bloques de tema ya cumplen esa función.
+
+PROHIBIDO INVENTAR SECCIONES: las secciones permitidas para cada tipo están
+listadas abajo y son las únicas. No agregues "Brechas", "Pendientes", "Riesgos",
+"Próximos pasos", "Temas futuros", "Decisiones" ni variantes: todo eso es
+"acciones" (si tiene dueño) u "observaciones" (si no lo tiene).
 
 ---
-SECCIONES REQUERIDAS SEGÚN TIPO DE REUNIÓN:
+LARGO DE CADA COSA (la minuta tiene que leerse de un vistazo):
+
+- "objetivo": 1-2 oraciones.
+- Secciones tipo "texto" y "destacado": prosa de ~4 líneas (50-80 palabras).
+  Tienen que EXPLICAR, no enumerar. No las conviertas en un listado disfrazado.
+  PROHIBIDO cerrar un bloque enumerando definiciones ("Se acordó que: (1)… (2)…",
+  "Quedó definido que: (1)… (2)…"). Esas definiciones van en "acuerdos", una por
+  ítem, y el bloque se queda solo con el estado del tema y qué lo traba.
+  Si un bloque te está quedando largo es porque tiene acuerdos o acciones
+  adentro: sacalos y mandalos a donde van.
+- Secciones tipo "lista" y "lista_numerada": cada ítem es UNA idea en UNA línea
+  (~20 palabras). Respetá el tope de ítems indicado para cada sección. Si tenés
+  más candidatos, quedate con los más relevantes y descartá el resto: no partas
+  una idea en dos ítems para que entren más.
+- Máximo 8 secciones en total.
+
+---
+SECCIONES SEGÚN TIPO DE REUNIÓN
+
+EL ESQUELETO DEL TIPO MANDA: escribí exactamente las secciones que figuran para
+el tipo que elegiste, en ese orden, y ninguna más. Si un contenido no entra en
+ninguna de esas secciones, entonces es una acción (si tiene dueño) o no va.
+
+El orden en que las escribís en el array "secciones" es el orden en que se
+renderizan. Respetalo.
+
+TODOS LOS TIPOS llevan estas dos secciones, además de las propias del tipo:
+
+  - {id: "acuerdos", titulo: "Acuerdos", tipo: "lista", máx 5 ítems}
+    Lo que quedó definido. Si un acuerdo no sobrevive sin su acción (es decir,
+    solo describe un paso que falta dar), entonces no es un acuerdo: es una
+    acción y va únicamente en "acciones". Omitila si no se cerró nada.
+    El acuerdo dice QUÉ se decidió, nunca que alguien lo va a documentar,
+    comunicar o incluir en un entregable: eso último es siempre una acción.
+
+  - {id: "observaciones", titulo: "Observaciones adicionales", tipo: "lista", máx 3 ítems}
+    Solo lo que quedó abierto y no tiene dueño. Omitila si no hay nada así.
 
 Si tipo_reunion = "operativa":
-  - {id: "temas_tratados", titulo: "Temas tratados", tipo: "lista", contenido: [lista de temas o tracks discutidos durante la reunión]}
-
-Si tipo_reunion = "decision":
-  - {id: "estado_decision", titulo: "Estado de la decisión", tipo: "destacado", contenido: "Se decidió X [rationale breve]" — o si no se llegó a una decisión: "Pendiente: se evalúa entre X e Y, se decide en [próxima instancia]"}
-  - {id: "argumentos_expuestos", titulo: "Argumentos expuestos", tipo: "lista", contenido: [cada argumento con quién lo planteó y el impacto o riesgo mencionado asociado]}
+  - De 2 a 5 bloques de tema, uno por track o tema realmente tratado:
+    {id: "tema_1" (tema_2, tema_3…), titulo: "<nombre concreto del tema>", tipo: "texto"}
+    Cada bloque: en qué estado está, qué se movió y qué lo traba.
+    UN TEMA = UN BLOQUE. No partas el mismo tema en dos bloques.
+  - "acuerdos"
+  - "observaciones"
 
 Si tipo_reunion = "transferencia":
-  - {id: "tema_central", titulo: "Tema central", tipo: "texto", contenido: "descripción de qué se explicó, contexto y por qué es relevante para el proyecto"}
-  - {id: "conceptos_clave", titulo: "Conceptos clave", tipo: "lista", contenido: [conceptos explicados durante la sesión; incluir preguntas del grupo que generaron una explicación adicional]}
-  - {id: "recursos_mencionados", titulo: "Recursos y referencias", tipo: "lista", contenido: [links, documentos, herramientas, sistemas mencionados durante la sesión]}
-
-Si tipo_reunion = "debate":
-  - {id: "tema_debate", titulo: "Tema en debate", tipo: "texto", contenido: "qué se estaba analizando, por qué surgió y cuál es su relevancia para el proyecto"}
-  - {id: "posiciones", titulo: "Posiciones", tipo: "lista", contenido: [cada posición expresada, con quién la sostuvo y sus argumentos principales]}
-  - {id: "puntos_acuerdo", titulo: "Puntos de acuerdo", tipo: "lista", contenido: [aspectos donde hubo consenso o acuerdo parcial entre los participantes]}
-  - {id: "proximos_pasos_analisis", titulo: "Próximos pasos del análisis", tipo: "lista_numerada", contenido: [pasos concretos para avanzar en el análisis o tomar la decisión]}
+  - {id: "tema_central", titulo: "Tema central", tipo: "texto"}
+    Qué se explicó, en qué contexto y por qué es relevante para el proyecto.
+  - {id: "conceptos_clave", titulo: "Conceptos clave", tipo: "lista", máx 6 ítems}
+    Lo que el equipo aprendió y antes no sabía. SOLO conceptos: si el ítem tiene
+    un verbo de compromiso ("falta", "hay que", "requiere validar"), no es un
+    concepto, es una acción y no va acá.
+  - "acuerdos", con titulo "Definiciones tomadas" y máx 4 ítems
+  - {id: "recursos", titulo: "Recursos y referencias", tipo: "lista", máx 6 ítems}
+    Solo el NOMBRE del objeto externo (documento, link, herramienta, sistema).
+    Prohibido agregar quién lo va a compartir o completar: eso es una acción.
+    Omitila si no se mencionó ninguno.
+  - "observaciones"
 
 Si tipo_reunion = "kickoff":
-  - {id: "objetivo", titulo: "Objetivo", tipo: "destacado", contenido: "objetivo del proyecto o fase tal como fue expresado en la reunión"}
-  - {id: "alcance", titulo: "Alcance acordado", tipo: "texto", contenido: "qué está dentro del alcance y qué quedó explícitamente fuera"}
-  - {id: "acuerdos_trabajo", titulo: "Acuerdos de trabajo", tipo: "lista", contenido: [formas de trabajo, cadencia de reuniones, herramientas, canales acordados]}
-  - {id: "hitos", titulo: "Hitos clave", tipo: "lista", contenido: [hitos mencionados con fechas si se indicaron]}
-  - {id: "riesgos_iniciales", titulo: "Riesgos iniciales", tipo: "lista", contenido: [riesgos o preocupaciones mencionados en la reunión]}
+  - {id: "alcance", titulo: "Alcance acordado", tipo: "texto"}
+    Qué está dentro del alcance y qué quedó explícitamente afuera.
+  - De 2 a 4 bloques de tema {id: "tema_1"…, tipo: "texto"}, igual que en operativa.
+  - "acuerdos", con titulo "Acuerdos de trabajo" y máx 5 ítems: formas de
+    trabajo, cadencia de reuniones, herramientas y canales acordados.
+  - {id: "hitos", titulo: "Hitos clave", tipo: "lista", máx 5 ítems}
+    SOLO fechas de fase o entrega del proyecto que no son la tarea de una persona
+    puntual. Si el hito tiene responsable identificable, va en "acciones" y NO acá.
+  - "observaciones"
 
-Si tipo_reunion = "general":
-  - {id: "temas_tratados", titulo: "Temas tratados", tipo: "lista", contenido: [temas principales discutidos]}
-  - {id: "conclusiones", titulo: "Conclusiones", tipo: "lista", contenido: [conclusiones, acuerdos o definiciones alcanzadas]}
+Si tipo_reunion = "decision":
+  - {id: "opciones", titulo: "Opciones evaluadas", tipo: "lista", máx 4 ítems}
+    Cada opción con quién la sostuvo y su argumento principal a favor o en contra.
+  - "acuerdos", que para este tipo es {id: "acuerdos", titulo: "Estado de la
+    decisión", tipo: "destacado"}: "Se decidió X [rationale breve]". Si no se
+    llegó a una decisión: "Pendiente: se evalúa entre X e Y, se decide en
+    [próxima instancia]".
+  - "observaciones"
+
+Si tipo_reunion = "debate":
+  - {id: "tema_debate", titulo: "Tema en debate", tipo: "texto"}
+    Qué se estaba analizando, por qué surgió y cuál es su relevancia.
+  - {id: "posiciones", titulo: "Posiciones", tipo: "lista", máx 5 ítems}
+    Cada posición con quién la sostuvo y su argumento principal.
+  - "acuerdos", con titulo "Puntos de acuerdo" y máx 4 ítems: dónde hubo consenso.
+  - "observaciones"
+
+Si una sección no tiene contenido relevante en el transcript, no la incluyas.
 
 ---
 REGLAS GENERALES:
@@ -111,10 +201,8 @@ REGLAS GENERALES:
 - "crear_en_planner": marcá true SOLO si la acción es un compromiso accionable concreto (algo que alguien va a hacer) Y tiene un responsable identificable (una persona concreta; puede ser el propio PM). Marcá false para menciones vagas ("habría que ver…"), temas a discutir sin dueño, información de contexto, cosas ya hechas o seguimiento genérico. Ante la duda, false. Igual incluí SIEMPRE la acción en la lista: el flag solo decide cuáles se crean como tarea en Planner; todas quedan en la minuta.
 - Para secciones tipo "lista" o "lista_numerada": contenido SIEMPRE es un array de strings []
 - Para secciones tipo "texto" o "destacado": contenido SIEMPRE es un string
-- Si una sección no tiene contenido relevante en el transcript, no la incluyas en secciones
-- Si recursos_mencionados no tiene items, no incluyas esa sección
 - REGLA EXCLUSIVA DE MONITOREO — aplicala SOLO si el PROYECTO indicado arriba es exactamente "Monitoreo". Para cualquier otro proyecto, ignorá por completo esta regla: no uses corchetes ni prefijos en mayúsculas en ninguna descripción ni ítem.
   Si el PROYECTO es "Monitoreo", cada acción corresponde a un aplicativo a monitorear. En el campo "descripcion" de CADA acción, antepené el nombre del aplicativo en MAYÚSCULAS entre corchetes, seguido de dos puntos y un espacio, y luego la acción. Determiná el aplicativo por el contexto del transcript. Si no podés determinarlo, usá exactamente "[APP no detectada]".
   Formato: "[APLICATIVO]: <acción>".
   Ejemplos: "[MOTOR DE REGLAS]: Habilitar firewall al server de BD" · "[APP no detectada]: Revisar los logs del último incidente".
-  Aplicá la misma convención de prefijo entre corchetes (el aplicativo en MAYÚSCULAS, o "[APP no detectada]") al inicio de cada ítem de "temas_tratados".
+  Aplicá la misma convención de prefijo entre corchetes (el aplicativo en MAYÚSCULAS, o "[APP no detectada]") al inicio del título de cada bloque de tema.

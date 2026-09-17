@@ -116,6 +116,130 @@ def _llamar_claude_con_retry(
     raise ValueError("Se agotaron los reintentos a Claude API")
 
 
+# ─── VALIDACION DEL ESQUELETO ────────────────────────────────────────────────
+#
+# El modelo desborda el esqueleto de forma sistematica: en las 21 minutas del
+# schema nuevo entrego en promedio 4.5 secciones mas de las que el prompt pide,
+# y las que inventa ("Brechas", "Riesgos", "Temas pospuestos") son siempre otra
+# vista de la tabla de acciones — de ahi que la minuta repita. El prompt ya lo
+# prohibe; esto lo hace cumplir.
+
+_TIPOS_VALIDOS = {"operativa", "decision", "transferencia", "debate", "kickoff"}
+
+# Secciones permitidas por tipo, ademas de los bloques de tema (id "tema*").
+_SECCIONES_POR_TIPO = {
+    "operativa":     {"acuerdos", "observaciones"},
+    "transferencia": {"conceptos_clave", "acuerdos", "recursos", "observaciones"},
+    "kickoff":       {"alcance", "acuerdos", "hitos", "observaciones"},
+    "decision":      {"opciones", "acuerdos", "observaciones"},
+    "debate":        {"posiciones", "acuerdos", "observaciones"},
+}
+
+# El modelo suele usar como id el titulo que le pedimos para la seccion (en
+# transferencia "Definiciones tomadas", en kickoff "Acuerdos de trabajo"…).
+# Es la misma seccion: la normalizamos en vez de descartarla.
+_ALIAS_IDS = {
+    "definiciones_tomadas":      "acuerdos",
+    "definiciones":              "acuerdos",
+    "acuerdos_trabajo":          "acuerdos",
+    "acuerdos_de_trabajo":       "acuerdos",
+    "puntos_acuerdo":            "acuerdos",
+    "puntos_de_acuerdo":         "acuerdos",
+    "estado_decision":           "acuerdos",
+    "estado_de_la_decision":     "acuerdos",
+    "observaciones_adicionales": "observaciones",
+    "recursos_mencionados":      "recursos",
+    "conceptos":                 "conceptos_clave",
+    "hitos_clave":               "hitos",
+    "opciones_evaluadas":        "opciones",
+}
+
+_TOPE_ITEMS = {
+    "acuerdos": 5, "observaciones": 3, "conceptos_clave": 6,
+    "recursos": 6, "hitos": 5, "opciones": 4, "posiciones": 5,
+}
+_TOPE_ITEMS_DEFAULT  = 6
+_TOPE_PALABRAS_TEXTO = 110
+_MAX_SECCIONES       = 8
+
+# Cuantos bloques narrativos de tema admite cada tipo. Solo "operativa" y
+# "kickoff" los tienen sueltos; en el resto el unico bloque narrativo es el
+# propio del tipo (tema_central, tema_debate), asi que el presupuesto es 1.
+_MAX_TEMAS_POR_TIPO = {
+    "operativa": 5, "kickoff": 4,
+    "transferencia": 1, "decision": 1, "debate": 1,
+}
+
+
+def _validar_secciones(notas: dict) -> dict:
+    """Recorta las notas al esqueleto del tipo y loguea todo lo que descarta."""
+    tipo = notas.get("tipo_reunion", "operativa")
+    if tipo not in _TIPOS_VALIDOS:
+        log.warning(f"   Tipo de reunion no valido ('{tipo}') -> 'operativa'")
+        tipo = "operativa"
+        notas["tipo_reunion"] = tipo
+
+    # El schema viejo traia "resumen"; ahora la primera capa es "objetivo".
+    if not notas.get("objetivo") and notas.get("resumen"):
+        notas["objetivo"] = notas["resumen"]
+
+    permitidas  = _SECCIONES_POR_TIPO[tipo]
+    max_temas   = _MAX_TEMAS_POR_TIPO[tipo]
+    validas     = []
+    temas       = 0
+    descartadas = []
+
+    for sec in notas.get("secciones", []):
+        sec_id = str(sec.get("id", "")).strip().lower()
+        sec_id = _ALIAS_IDS.get(sec_id, sec_id)
+        sec["id"] = sec_id          # _partir_secciones ordena por id
+        titulo = sec.get("titulo") or sec_id or "?"
+
+        # Bloque de tema: "tema_1", "tema_central", "tema_debate"…
+        es_tema = sec_id.startswith("tema")
+        # Una seccion inventada pero narrativa es un bloque de tema con otro
+        # nombre: la aceptamos como tal en vez de perder el contenido.
+        if not es_tema and sec_id not in permitidas and sec.get("tipo") == "texto":
+            es_tema = True
+
+        if es_tema:
+            temas += 1
+            if temas > max_temas:
+                descartadas.append(
+                    f"'{titulo}' (el tipo '{tipo}' admite {max_temas} bloque/s de tema)"
+                )
+                continue
+        elif sec_id not in permitidas:
+            descartadas.append(f"'{titulo}' (no existe en el tipo '{tipo}')")
+            continue
+
+        contenido = sec.get("contenido")
+        if isinstance(contenido, list):
+            tope = _TOPE_ITEMS.get(sec_id, _TOPE_ITEMS_DEFAULT)
+            if len(contenido) > tope:
+                log.warning(f"   Seccion '{titulo}': {len(contenido)} items -> recortada a {tope}")
+                sec["contenido"] = contenido[:tope]
+        elif isinstance(contenido, str):
+            # Recortar prosa la dejaria mutilada: solo avisamos. Un bloque que se
+            # pasa de largo suele ser uno que se comio los acuerdos o las acciones.
+            palabras = len(contenido.split())
+            if palabras > _TOPE_PALABRAS_TEXTO:
+                log.warning(f"   Seccion '{titulo}': {palabras} palabras (se esperaban ~80)")
+
+        validas.append(sec)
+
+    if len(validas) > _MAX_SECCIONES:
+        for sec in validas[_MAX_SECCIONES:]:
+            descartadas.append(f"'{sec.get('titulo', '?')}' (mas de {_MAX_SECCIONES} secciones)")
+        validas = validas[:_MAX_SECCIONES]
+
+    for motivo in descartadas:
+        log.warning(f"   Seccion descartada: {motivo}")
+
+    notas["secciones"] = validas
+    return notas
+
+
 def generar_notas(transcript: str, nombre_archivo: str, tipo_forzado: str = None) -> dict:
     proyecto = detectar_proyecto(nombre_archivo)
     api_key  = os.getenv("ANTHROPIC_API_KEY")
@@ -157,8 +281,10 @@ def generar_notas(transcript: str, nombre_archivo: str, tipo_forzado: str = None
     }
 
     payload = {
+        # 4096 se quedaba corto: una reunion larga con muchos accionables cortaba
+        # la respuesta a la mitad y la ultima seccion salia mutilada.
         "model": "claude-haiku-4-5-20251001",
-        "max_tokens": 4096,
+        "max_tokens": 8192,
         "messages": [
             {"role": "user", "content": prompt}
         ],
@@ -193,14 +319,14 @@ def generar_notas(transcript: str, nombre_archivo: str, tipo_forzado: str = None
     texto = normalizar(texto, proyecto)
 
     try:
-        return json.loads(texto)
-    except Exception:
+        return _validar_secciones(json.loads(texto))
+    except json.JSONDecodeError:
         try:
             from json_repair import repair_json
             texto_reparado = repair_json(texto)
             resultado = json.loads(texto_reparado)
             log.warning("   JSON reparado automaticamente")
-            return resultado
+            return _validar_secciones(resultado)
         except Exception as e:
             log.error(f"Error parseando JSON: {e}")
             log.error(f"Respuesta (primeros 500 chars): {texto[:500]}")

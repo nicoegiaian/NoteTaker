@@ -18,8 +18,12 @@ TIPO_LABELS = {
     "transferencia": "Transferencia",
     "debate":        "Debate / Análisis",
     "kickoff":       "Kickoff",
-    "general":       "General",
 }
+
+# Secciones que se renderizan DESPUES de la tabla de accionables, en este orden.
+# El resto va antes. El orden macro de la minuta es:
+#   encabezado · participantes · objetivo · temas · acuerdos · accionables · estas
+_SECCIONES_POST_ACCIONES = ("hitos", "recursos", "observaciones")
 
 
 def guardar_html(notas: dict, nombre_archivo: str, output_folder: str) -> str:
@@ -58,11 +62,13 @@ def regenerar_html(notas: dict, nombre_archivo: str, ruta_output: str) -> str:
 # ─── SCHEMA NUEVO ────────────────────────────────────────────────────────────
 
 def _generar_html_nuevo(notas: dict, nombre_archivo: str, fecha_hoy: str, ruta_output: str = "") -> str:
-    tipo         = notas.get("tipo_reunion", "general")
+    tipo         = notas.get("tipo_reunion", "operativa")
     tipo_label   = TIPO_LABELS.get(tipo, tipo.capitalize())
     html_participantes = _render_chips_editable(notas.get("participantes", []))
     html_acciones      = _render_acciones(notas.get("acciones", []))
-    html_secciones     = _render_secciones(notas.get("secciones", []))
+    sec_antes, sec_despues = _partir_secciones(notas.get("secciones", []))
+    html_secciones     = _render_secciones(sec_antes)
+    html_sec_final     = _render_secciones(sec_despues)
     ruta_output_attr   = ruta_output.replace('"', "&quot;")
 
     tiene_participantes = bool(notas.get("participantes"))
@@ -102,7 +108,7 @@ def _generar_html_nuevo(notas: dict, nombre_archivo: str, fecha_hoy: str, ruta_o
     display: flex; align-items: center; gap: 8px;
   }}
   .section {{ margin-bottom: 36px; }}
-  .resumen {{
+  .objetivo {{
     font-size: 15px; color: #333; line-height: 1.75;
     background: #fafafa; border-left: 3px solid #1a56db;
     padding: 16px 20px; border-radius: 0 8px 8px 0;
@@ -267,11 +273,6 @@ def _generar_html_nuevo(notas: dict, nombre_archivo: str, fecha_hoy: str, ruta_o
     </div>
   </div>
 
-  <div class="section">
-    <h2>📋 Resumen</h2>
-    <p class="resumen">{notas.get('resumen', 'Sin resumen disponible.')}</p>
-  </div>
-
   {"" if not tiene_participantes else f'''
   <div class="section">
     <h2>👥 Participantes <button class="copy-chips-btn" onclick="copiarParticipantes(this)">📧 Copiar</button></h2>
@@ -279,14 +280,21 @@ def _generar_html_nuevo(notas: dict, nombre_archivo: str, fecha_hoy: str, ruta_o
   </div>
   '''}
 
+  <div class="section">
+    <h2>🎯 Objetivo</h2>
+    <p class="objetivo">{notas.get('objetivo') or notas.get('resumen') or 'Sin objetivo definido.'}</p>
+  </div>
+
   {html_secciones}
 
   {"" if not tiene_acciones else f'''
   <div class="section">
-    <h2>✅ Acciones</h2>
+    <h2>✅ Accionables</h2>
     {html_acciones}
   </div>
   '''}
+
+  {html_sec_final}
 
   <div class="acciones-fila">
     <button class="copy-btn" onclick="copiarContenido(this)">
@@ -305,7 +313,6 @@ def _generar_html_nuevo(notas: dict, nombre_archivo: str, fecha_hoy: str, ruta_o
       <option value="transferencia">Transferencia de conocimiento</option>
       <option value="debate">Debate / Análisis</option>
       <option value="kickoff">Kickoff</option>
-      <option value="general">General</option>
     </select>
     <button class="reprocesar-btn" onclick="reprocesar(this)" data-archivo="{nombre_archivo}">
       🔄 Reprocesar
@@ -354,7 +361,7 @@ function copiarParticipantes(btn) {{
 function toggleEdicion() {{
   const activo = document.body.classList.toggle('modo-edicion');
   const editables = document.querySelectorAll(
-    '.card > .header h1, .card .resumen, .card .sec-destacado, .card .sec-texto, ' +
+    '.card > .header h1, .card .objetivo, .card .sec-destacado, .card .sec-texto, ' +
     '.card .sec-lista li > span, .card .sec-lista-num li > span, ' +
     '.card .acciones-table td:nth-child(1), ' +
     '.card .responsables-cell, .card .fecha-chip'
@@ -373,7 +380,7 @@ function eliminarChip(btn)    {{ btn.closest('.chip').remove(); }}
 // ── Extrae el estado actual (editado) a la misma forma que usa el generador ──
 function extraerNotas() {{
   const card  = document.querySelector('.card');
-  const notas = {{ tipo_reunion: card.getAttribute('data-tipo-reunion') || 'general', secciones: [] }};
+  const notas = {{ tipo_reunion: card.getAttribute('data-tipo-reunion') || 'operativa', secciones: [] }};
 
   const h1 = card.querySelector('.header h1');
   notas.titulo = h1 ? h1.textContent.trim() : '';
@@ -381,8 +388,8 @@ function extraerNotas() {{
   const badgeProyecto = card.querySelector('.badge-proyecto');
   notas.proyecto = badgeProyecto ? badgeProyecto.textContent.trim() : '';
 
-  const resumenEl = card.querySelector('.resumen');
-  notas.resumen = resumenEl ? resumenEl.textContent.trim() : '';
+  const objetivoEl = card.querySelector('.objetivo');
+  notas.objetivo = objetivoEl ? objetivoEl.textContent.trim() : '';
 
   const chipsContainer = card.querySelector('.chips-container');
   notas.participantes = chipsContainer
@@ -517,6 +524,19 @@ async function reprocesar(btn) {{
 
 
 # ─── RENDERERS DE SECCIONES DINÁMICAS ────────────────────────────────────────
+
+def _partir_secciones(secciones: list) -> tuple:
+    """Separa las secciones en las que van antes y las que van despues de los
+    accionables. Las de despues salen en el orden de _SECCIONES_POST_ACCIONES,
+    no en el que las haya devuelto el modelo."""
+    secciones = secciones or []
+    antes   = [s for s in secciones if s.get("id") not in _SECCIONES_POST_ACCIONES]
+    despues = sorted(
+        (s for s in secciones if s.get("id") in _SECCIONES_POST_ACCIONES),
+        key=lambda s: _SECCIONES_POST_ACCIONES.index(s["id"]),
+    )
+    return antes, despues
+
 
 def _render_secciones(secciones: list) -> str:
     if not secciones:
@@ -736,7 +756,7 @@ def generar_html_email(notas: dict) -> str:
     VERDE  = "#16a34a"
     GRIS   = "#666666"
 
-    tipo       = notas.get("tipo_reunion", "general")
+    tipo       = notas.get("tipo_reunion", "operativa")
     tipo_label = TIPO_LABELS.get(tipo, tipo.capitalize())
     fecha_hoy  = datetime.now().strftime("%d/%m/%Y")
 
@@ -760,15 +780,6 @@ def generar_html_email(notas: dict) -> str:
         f'font-family:{FUENTE};">{notas.get("titulo", "")}</td></tr>',
         f'<tr><td style="padding:0 0 18px 0;font-size:12px;color:#888;font-family:{FUENTE};'
         f'border-bottom:2px solid #f0f0f0;">📅 {fecha_hoy}</td></tr>',
-        titulo_seccion("📋 Resumen"),
-        f'''<tr><td>
-          <table cellpadding="0" cellspacing="0" style="width:100%;background:#fafafa;">
-            <tr>
-              <td width="3" style="background:{AZUL};font-size:1px;line-height:1px;">&nbsp;</td>
-              <td style="padding:14px 18px;font-size:14px;line-height:1.7;color:#333;font-family:{FUENTE};">{notas.get('resumen', 'Sin resumen disponible.')}</td>
-            </tr>
-          </table>
-        </td></tr>''',
     ]
 
     participantes = notas.get("participantes") or []
@@ -781,42 +792,56 @@ def generar_html_email(notas: dict) -> str:
         filas.append(titulo_seccion("👥 Participantes"))
         filas.append(f'<tr><td style="padding-bottom:4px;">{chips}</td></tr>')
 
-    for sec in notas.get("secciones", []):
-        stipo     = sec.get("tipo", "lista")
-        stitulo   = sec.get("titulo", "")
-        contenido = sec.get("contenido", "")
-        filas.append(titulo_seccion(stitulo))
+    filas.append(titulo_seccion("🎯 Objetivo"))
+    filas.append(f'''<tr><td>
+      <table cellpadding="0" cellspacing="0" style="width:100%;background:#fafafa;">
+        <tr>
+          <td width="3" style="background:{AZUL};font-size:1px;line-height:1px;">&nbsp;</td>
+          <td style="padding:14px 18px;font-size:14px;line-height:1.7;color:#333;font-family:{FUENTE};">{notas.get('objetivo') or notas.get('resumen') or 'Sin objetivo definido.'}</td>
+        </tr>
+      </table>
+    </td></tr>''')
 
-        if stipo == "destacado":
-            filas.append(f'''<tr><td>
-              <table cellpadding="0" cellspacing="0" style="width:100%;background:#fffbeb;">
-                <tr>
-                  <td width="4" style="background:#f59e0b;font-size:1px;line-height:1px;">&nbsp;</td>
-                  <td style="padding:14px 18px;font-size:14px;font-weight:500;color:#111;font-family:{FUENTE};">{contenido}</td>
-                </tr>
-              </table>
-            </td></tr>''')
-        elif stipo == "texto":
-            filas.append(
-                f'<tr><td style="font-size:14px;color:#333;line-height:1.7;font-family:{FUENTE};">{contenido}</td></tr>'
-            )
-        else:
-            items     = contenido if isinstance(contenido, list) else [contenido]
-            numerada  = stipo == "lista_numerada"
-            filas_li  = ""
-            for i, item in enumerate(items, 1):
-                if not item:
-                    continue
-                marca = f"{i}." if numerada else "•"
-                filas_li += (
-                    f'<tr><td style="padding:6px 0;border-bottom:1px solid #f5f5f5;font-size:14px;'
-                    f'color:#333;font-family:{FUENTE};"><span style="color:{AZUL};font-weight:700;">{marca}</span> {item}</td></tr>'
+    def agregar_secciones(secciones: list) -> None:
+        for sec in secciones:
+            stipo     = sec.get("tipo", "lista")
+            stitulo   = sec.get("titulo", "")
+            contenido = sec.get("contenido", "")
+            filas.append(titulo_seccion(stitulo))
+
+            if stipo == "destacado":
+                filas.append(f'''<tr><td>
+                  <table cellpadding="0" cellspacing="0" style="width:100%;background:#fffbeb;">
+                    <tr>
+                      <td width="4" style="background:#f59e0b;font-size:1px;line-height:1px;">&nbsp;</td>
+                      <td style="padding:14px 18px;font-size:14px;font-weight:500;color:#111;font-family:{FUENTE};">{contenido}</td>
+                    </tr>
+                  </table>
+                </td></tr>''')
+            elif stipo == "texto":
+                filas.append(
+                    f'<tr><td style="font-size:14px;color:#333;line-height:1.7;font-family:{FUENTE};">{contenido}</td></tr>'
                 )
-            filas.append(f'<tr><td><table cellpadding="0" cellspacing="0" style="width:100%;">{filas_li}</table></td></tr>')
+            else:
+                items     = contenido if isinstance(contenido, list) else [contenido]
+                numerada  = stipo == "lista_numerada"
+                filas_li  = ""
+                for i, item in enumerate(items, 1):
+                    if not item:
+                        continue
+                    marca = f"{i}." if numerada else "•"
+                    filas_li += (
+                        f'<tr><td style="padding:6px 0;border-bottom:1px solid #f5f5f5;font-size:14px;'
+                        f'color:#333;font-family:{FUENTE};"><span style="color:{AZUL};font-weight:700;">{marca}</span> {item}</td></tr>'
+                    )
+                filas.append(f'<tr><td><table cellpadding="0" cellspacing="0" style="width:100%;">{filas_li}</table></td></tr>')
+
+    sec_antes, sec_despues = _partir_secciones(notas.get("secciones", []))
+    agregar_secciones(sec_antes)
 
     acciones = notas.get("acciones") or []
     if acciones:
-        filas.append(titulo_seccion("✅ Acciones"))
+        filas.append(titulo_seccion("✅ Accionables"))
         filas_acc = ""
         for a in acciones:
             filas_acc += (
@@ -836,6 +861,8 @@ def generar_html_email(notas: dict) -> str:
             {filas_acc}
           </table>
         </td></tr>''')
+
+    agregar_secciones(sec_despues)
 
     cuerpo = "\n".join(filas)
 
