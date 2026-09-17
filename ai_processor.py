@@ -306,10 +306,17 @@ def generar_notas(transcript: str, nombre_archivo: str, tipo_forzado: str = None
             f"La minuta puede tener la ultima seccion incompleta."
         )
 
-    try:
-        texto = respuesta_json["content"][0]["text"].strip()
-    except (KeyError, IndexError) as e:
-        raise ValueError(f"Respuesta inesperada de Claude: {respuesta_json}") from e
+    # El primer bloque no siempre es el texto: los modelos que razonan antes de
+    # responder (Sonnet, Opus) devuelven primero un bloque "thinking". Buscamos
+    # el primero de tipo "text" en vez de asumir la posicion 0.
+    texto = next(
+        (b["text"] for b in respuesta_json.get("content", [])
+         if b.get("type") == "text" and b.get("text")),
+        None,
+    )
+    if texto is None:
+        raise ValueError(f"Respuesta inesperada de Claude: {respuesta_json}")
+    texto = texto.strip()
 
     # Limpiar backticks por si acaso
     texto = re.sub(r'^```(?:json)?\n?', '', texto)
