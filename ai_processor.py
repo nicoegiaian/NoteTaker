@@ -12,7 +12,7 @@ import requests
 import urllib3
 from pathlib import Path
 from datetime import datetime, timedelta
-from config import PROYECTOS, PROYECTO_DESCONOCIDO
+from config import PROYECTOS, PROYECTO_DESCONOCIDO, MODELO_MINUTA, MAX_TOKENS_MINUTA
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 log = logging.getLogger(__name__)
@@ -280,11 +280,12 @@ def generar_notas(transcript: str, nombre_archivo: str, tipo_forzado: str = None
         "content-type": "application/json",
     }
 
+    # Modelo y tope de respuesta salen de configuracion.toml, que explica por que
+    # son los que son. 4096 se quedaba corto: una reunion larga con muchos
+    # accionables cortaba la respuesta y la ultima seccion salia mutilada.
     payload = {
-        # 4096 se quedaba corto: una reunion larga con muchos accionables cortaba
-        # la respuesta a la mitad y la ultima seccion salia mutilada.
-        "model": "claude-haiku-4-5-20251001",
-        "max_tokens": 8192,
+        "model": MODELO_MINUTA,
+        "max_tokens": MAX_TOKENS_MINUTA,
         "messages": [
             {"role": "user", "content": prompt}
         ],

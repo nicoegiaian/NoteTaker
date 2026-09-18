@@ -23,6 +23,8 @@ WHISPER_MODEL             = _cfg["general"]["whisper_model"]
 IDIOMA_REUNIONES          = _cfg["general"]["idioma_reuniones"]
 ESPERA_SINCRONIZACION_SEG = _cfg["general"]["espera_sincronizacion_seg"]
 PROYECTO_DESCONOCIDO      = _cfg["general"]["proyecto_desconocido"]
+MODELO_MINUTA             = _cfg["general"]["modelo_minuta"]
+MAX_TOKENS_MINUTA         = _cfg["general"]["max_tokens_minuta"]
 
 # ── Mapeos de proyecto ───────────────────────────────────
 # Palabra clave → proyecto (para catalogar asuntos/nombres). Orden preservado.

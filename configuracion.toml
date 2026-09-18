@@ -11,6 +11,20 @@ idioma_reuniones          = "es"
 espera_sincronizacion_seg = 120                       # 2 minutos
 proyecto_desconocido      = "Sin Proyecto Asignado"   # si no se detecta proyecto
 
+# ── Modelo de IA que redacta la minuta ──────────────────────
+# Comparado sobre 3 reuniones reales (16/09/2026):
+#   claude-sonnet-5           párrafos de 62-90 palabras (se piden ~80), no
+#                             desbordó el esqueleto ni una vez. ~US$ 0,19 c/u.
+#   claude-haiku-4-5-20251001 párrafos de 97-140 palabras. En la reunión de
+#                             Blueprint Funcional generó 10 bloques de tema y
+#                             10 acuerdos: el validador descartó 5 y 5, o sea
+#                             se perdieron temas que sí se trataron. ~US$ 0,06.
+# Sonnet razona antes de responder y ese razonamiento sale del mismo
+# presupuesto de respuesta: con 8192 se quedó sin lugar y perdió la última
+# sección. No bajes max_tokens_minuta de 16000 mientras uses un modelo que razona.
+modelo_minuta     = "claude-sonnet-5"
+max_tokens_minuta = 16000
+
 # ── Palabras clave → proyecto ───────────────────────────────
 # Cataloga asuntos de reuniones/mails y nombres de archivo. El VALOR debe
 # coincidir EXACTO con el nombre del plan en Microsoft Planner (may/min/tildes).
