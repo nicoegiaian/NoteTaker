@@ -13,6 +13,7 @@ POST /enviar-mail  → guarda ediciones de una minuta y abre el borrador en Outl
 import os
 import re
 import json
+import hashlib
 import logging
 import requests
 import urllib3
@@ -26,10 +27,24 @@ urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 log = logging.getLogger(__name__)
 
 ANTHROPIC_API_URL  = "https://api.anthropic.com/v1/messages"
-MAX_VTT_CHARS      = 12_000
-MAX_HTML_CHARS     = 3_000
+
+# Topes por archivo: elegidos para que nada entre cortado. La transcripción más
+# larga del histórico mide ~144.000 caracteres y la minuta más larga ~11.400.
+MAX_VTT_CHARS      = 150_000
+MAX_HTML_CHARS     = 12_000
+
+# Presupuesto total del paquete de fuentes (~100.000 tokens). Si la selección
+# no entra, se cargan las reuniones más recientes enteras y se avisa cuáles
+# quedaron afuera — nunca se manda un archivo mutilado en silencio.
+MAX_CONTEXTO_CHARS = 400_000
+
 MAX_VTTS_FALLBACK  = 5
 MAX_HTMLS_FALLBACK = 5
+
+# Qué fuentes consulta el chat. La transcripción es palabra por palabra; la
+# minuta es el resumen ya procesado.
+FUENTES_VALIDAS = ("transcripts", "minutas", "ambas")
+FUENTE_POR_DEFECTO = "transcripts"
 
 
 # ─── PROYECTOS ──────────────────────────────────────────────────────────────
@@ -46,6 +61,42 @@ def _detectar_proyecto_archivo(nombre: str) -> str | None:
 
 
 # ─── LISTADO DE ARCHIVOS ────────────────────────────────────────────────────
+def _deduplicar(items: list[dict]) -> list[dict]:
+    """Descarta copias byte a byte de la misma reunión.
+
+    Cuando se baja un archivo que ya existe, el bot le agrega un sufijo con la
+    hora en vez de sobrescribirlo, así que la misma reunión puede quedar dos
+    veces. Se conserva la del nombre más corto (la original, sin sufijo) y solo
+    se calcula el hash cuando dos archivos pesan exactamente igual.
+    """
+    por_tamano: dict[int, list[dict]] = {}
+    for item in items:
+        try:
+            tamano = Path(item["ruta"]).stat().st_size
+        except OSError:
+            tamano = -1
+        por_tamano.setdefault(tamano, []).append(item)
+
+    descartados = set()
+    for grupo in por_tamano.values():
+        if len(grupo) < 2:
+            continue
+        grupo.sort(key=lambda i: (len(i["nombre"]), i["fecha"]))
+        vistos: dict[str, str] = {}
+        for item in grupo:
+            try:
+                firma = hashlib.md5(Path(item["ruta"]).read_bytes()).hexdigest()
+            except OSError:
+                continue
+            if firma in vistos:
+                descartados.add(item["ruta"])
+                log.info(f"[Chat] Duplicado descartado: {item['nombre']} (copia de {vistos[firma]})")
+            else:
+                vistos[firma] = item["nombre"]
+
+    return [i for i in items if i["ruta"] not in descartados]
+
+
 def _listar_vtts(proyecto: str) -> list[dict]:
     recordings = os.getenv("ONEDRIVE_RECORDINGS_PATH", "")
     if not recordings or not Path(recordings).exists():
@@ -63,7 +114,7 @@ def _listar_vtts(proyecto: str) -> list[dict]:
             "fecha_str": fecha.strftime("%Y-%m-%d"),
             "tipo":      "vtt",
         })
-    return sorted(resultado, key=lambda x: x["fecha"], reverse=True)
+    return sorted(_deduplicar(resultado), key=lambda x: x["fecha"], reverse=True)
 
 
 def _listar_htmls(proyecto: str) -> list[dict]:
@@ -86,7 +137,7 @@ def _listar_htmls(proyecto: str) -> list[dict]:
             "fecha_str": fecha.strftime("%Y-%m-%d"),
             "tipo":      "html",
         })
-    return sorted(resultado, key=lambda x: x["fecha"], reverse=True)
+    return sorted(_deduplicar(resultado), key=lambda x: x["fecha"], reverse=True)
 
 
 # ─── ÍNDICE ─────────────────────────────────────────────────────────────────
@@ -191,15 +242,34 @@ def _leer_archivo(item: dict) -> str:
     return ""
 
 
-def _armar_contexto(archivos: list[dict]) -> str:
-    partes = []
-    for item in archivos:
+def _armar_contexto(archivos: list[dict]) -> tuple[str, list[dict], list[dict]]:
+    """Retorna (contexto, archivos incluidos, archivos omitidos por presupuesto).
+
+    Llena el presupuesto con las reuniones más recientes primero. Un archivo
+    entra entero o no entra: si no hay lugar queda afuera y se avisa, para que
+    un "no lo encuentro" nunca sea consecuencia de un recorte mudo.
+    """
+    partes, incluidos, omitidos, usado = [], [], [], 0
+
+    for item in sorted(archivos, key=lambda x: x["fecha"], reverse=True):
         contenido   = _leer_archivo(item)
         tipo_label  = "TRANSCRIPT" if item["tipo"] == "vtt" else "MINUTA"
-        partes.append(
-            f"=== {tipo_label}: {item['nombre']} ({item['fecha_str']}) ===\n{contenido}"
+        bloque      = f"=== {tipo_label}: {item['nombre']} ({item['fecha_str']}) ===\n{contenido}"
+
+        if partes and usado + len(bloque) > MAX_CONTEXTO_CHARS:
+            omitidos.append(item)
+            continue
+
+        partes.append(bloque)
+        incluidos.append(item)
+        usado += len(bloque)
+
+    if omitidos:
+        log.info(
+            f"[Chat] Presupuesto lleno ({usado:,} chars): quedaron afuera "
+            f"{[a['nombre'] for a in omitidos]}"
         )
-    return "\n\n".join(partes)
+    return "\n\n".join(partes), incluidos, omitidos
 
 
 # ─── PASO 2: RESPUESTA ──────────────────────────────────────────────────────
@@ -256,15 +326,25 @@ def _responder(pregunta: str, contexto: str, historial: list, contexto_proyecto:
 
 
 # ─── PIPELINE COMPLETO ──────────────────────────────────────────────────────
-def procesar_consulta(pregunta: str, proyecto: str, historial: list) -> dict:
+def procesar_consulta(
+    pregunta: str,
+    proyecto: str,
+    historial: list,
+    fuente: str = FUENTE_POR_DEFECTO,
+) -> dict:
     # Ficha del proyecto (alcance, equipo, hitos, riesgos, estado, decisiones),
     # mantenida por F3 y el digest de archivos. Es el conocimiento de base del agente.
     from proyecto_watcher import cargar_contexto, registrar_tokens
     contexto_proyecto = cargar_contexto(proyecto)
     tiene_ficha = bool(contexto_proyecto) and contexto_proyecto != "Sin contexto previo disponible."
 
-    vtts  = _listar_vtts(proyecto)
-    htmls = _listar_htmls(proyecto)
+    if fuente not in FUENTES_VALIDAS:
+        fuente = FUENTE_POR_DEFECTO
+
+    # Filtrar acá y no más adelante: achica el índice del paso 1 y la cantidad
+    # de archivos del paso 2, así la elección de fuente ahorra en ambas llamadas.
+    vtts  = _listar_vtts(proyecto)  if fuente in ("transcripts", "ambas") else []
+    htmls = _listar_htmls(proyecto) if fuente in ("minutas", "ambas") else []
 
     if not vtts and not htmls and not tiene_ficha:
         return {
@@ -272,7 +352,10 @@ def procesar_consulta(pregunta: str, proyecto: str, historial: list) -> dict:
             "archivos_usados": [],
         }
 
-    log.info(f"[Chat] Proyecto: {proyecto} | VTTs: {len(vtts)} | HTMLs: {len(htmls)} | ficha: {tiene_ficha}")
+    log.info(
+        f"[Chat] Proyecto: {proyecto} | fuente: {fuente} | "
+        f"VTTs: {len(vtts)} | HTMLs: {len(htmls)} | ficha: {tiene_ficha}"
+    )
 
     # Paso 1 — selección de archivos relevantes (solo si hay archivos)
     archivos_relevantes, tok_in1, tok_out1 = [], 0, 0
@@ -282,19 +365,35 @@ def procesar_consulta(pregunta: str, proyecto: str, historial: list) -> dict:
 
     # Sin archivos relevantes ni ficha no hay con qué responder
     if not archivos_relevantes and not tiene_ficha:
+        aclaracion = {
+            "transcripts": " Estás consultando solo transcripts: probá con minutas o con ambas.",
+            "minutas":     " Estás consultando solo minutas: probá con transcripts o con ambas.",
+            "ambas":       "",
+        }[fuente]
         return {
             "respuesta": (
                 "No encontré archivos relevantes para tu pregunta. "
                 "Podés ser más específico sobre la reunión, el tema o la fecha."
+                + aclaracion
             ),
             "archivos_usados": [],
         }
 
     # Paso 2 — respuesta con la ficha como base + las fuentes específicas seleccionadas
-    contexto                     = _armar_contexto(archivos_relevantes) if archivos_relevantes else ""
+    contexto, incluidos, omitidos = (
+        _armar_contexto(archivos_relevantes) if archivos_relevantes else ("", [], [])
+    )
     respuesta, tok_in2, tok_out2 = _responder(
         pregunta, contexto, historial, contexto_proyecto if tiene_ficha else ""
     )
+
+    # Que el recorte se vea: si algo quedó afuera, la respuesta lo dice.
+    if omitidos:
+        nombres = ", ".join(a["nombre"] for a in omitidos)
+        respuesta += (
+            f"\n\n⚠️ No entraron en el contexto por tamaño: {nombres}. "
+            "Preguntá por esas reuniones en particular para revisarlas."
+        )
 
     # Registrar tokens acumulados de ambos pasos
     try:
@@ -305,7 +404,7 @@ def procesar_consulta(pregunta: str, proyecto: str, historial: list) -> dict:
     return {
         "respuesta":       respuesta,
         "archivos_usados": [
-            f"{a['nombre']} ({a['fecha_str']})" for a in archivos_relevantes
+            f"{a['nombre']} ({a['fecha_str']})" for a in incluidos
         ],
     }
 
@@ -407,6 +506,13 @@ CHAT_HTML = """<!DOCTYPE html>
     }
     .proyecto-select:focus { border-color: var(--accent); }
     .proyecto-select option { background: #1a1f30; }
+
+    .fuente-hint {
+      font-size: 11px;
+      line-height: 1.45;
+      color: var(--text-muted);
+      padding: 0 4px;
+    }
 
     .new-chat-btn {
       width: 100%;
@@ -641,6 +747,18 @@ CHAT_HTML = """<!DOCTYPE html>
       </select>
     </div>
 
+    <div class="sidebar-section">
+      <div class="sidebar-label">Dónde buscar</div>
+      <select class="proyecto-select" id="fuenteSelect">
+        <option value="transcripts" selected>Transcripts — palabra por palabra</option>
+        <option value="minutas">Minutas — resúmenes</option>
+        <option value="ambas">Ambas</option>
+      </select>
+      <div class="fuente-hint" id="fuenteHint">
+        Lo que se dijo textual. Más caro, pero encuentra intervenciones puntuales.
+      </div>
+    </div>
+
     <button class="new-chat-btn" id="newChatBtn">
       <span>＋</span> Nueva consulta
     </button>
@@ -695,6 +813,8 @@ CHAT_HTML = """<!DOCTYPE html>
 
 <script>
   const selectEl   = document.getElementById('proyectoSelect');
+  const fuenteEl   = document.getElementById('fuenteSelect');
+  const fuenteHint = document.getElementById('fuenteHint');
   const messagesEl = document.getElementById('messages');
   const inputEl    = document.getElementById('inputField');
   const sendBtn    = document.getElementById('sendBtn');
@@ -739,6 +859,16 @@ CHAT_HTML = """<!DOCTYPE html>
       headerTitle.textContent = 'PM Agent';
       headerSub.textContent   = 'Seleccioná un proyecto para empezar';
     }
+  });
+
+  // ── Cambio de fuente ──────────────────────────────────────────────────────
+  const HINTS = {
+    transcripts: 'Lo que se dijo textual. Más caro, pero encuentra intervenciones puntuales.',
+    minutas:     'Solo los resúmenes ya procesados. Rápido y barato para "qué se decidió".',
+    ambas:       'Resumen y detalle juntos. El contexto más completo, y el más caro.',
+  };
+  fuenteEl.addEventListener('change', () => {
+    fuenteHint.textContent = HINTS[fuenteEl.value] || '';
   });
 
   // ── Nueva consulta ────────────────────────────────────────────────────────
@@ -812,7 +942,7 @@ CHAT_HTML = """<!DOCTYPE html>
       const resp = await fetch('/chat', {
         method:  'POST',
         headers: { 'Content-Type': 'application/json' },
-        body:    JSON.stringify({ pregunta, proyecto, historial }),
+        body:    JSON.stringify({ pregunta, proyecto, historial, fuente: fuenteEl.value }),
       });
 
       const data = await resp.json();
@@ -887,13 +1017,14 @@ class ChatHandler(BaseHTTPRequestHandler):
             pregunta  = body.get("pregunta", "").strip()
             proyecto  = body.get("proyecto", "").strip()
             historial = body.get("historial", [])
+            fuente    = body.get("fuente", FUENTE_POR_DEFECTO)
 
             if not pregunta or not proyecto:
                 self._json(400, {"error": "Faltan pregunta o proyecto"})
                 return
 
             try:
-                resultado = procesar_consulta(pregunta, proyecto, historial)
+                resultado = procesar_consulta(pregunta, proyecto, historial, fuente)
                 self._json(200, resultado)
             except Exception as e:
                 log.error(f"[Chat] Error procesando consulta: {e}")
