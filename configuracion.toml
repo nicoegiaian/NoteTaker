@@ -31,23 +31,22 @@ max_tokens_minuta = 16000
 # El orden importa: se toma la primera clave que aparezca en el texto.
 [proyectos_por_palabra_clave]
 "Salesforce"    = "Programa Salesforce"
+"Programa 360"  = "Programa Salesforce"
 "NICE"          = "Programa Salesforce"
 "Ola 0"         = "Programa Salesforce"
 "Ola0"          = "Programa Salesforce"
 "Ola 1"         = "Programa Salesforce"
 "Ola1"          = "Programa Salesforce"
-"Monitoreo"     = "Monitoreo"
-"Obsolescencia" = "Obsolescencia"
-"DevSecOps"     = "DevSecOps"
+# Monitoreo, Obsolescencia y DevSecOps: dejados en 11/2026 (ya no los llevo).
+# Sus reuniones quedan como "Sin Proyecto Asignado": se arma la minuta, pero
+# sin análisis cruzado ni tareas en Planner.
 "WURU"          = "WURU Finochietto"
 "Finochietto"   = "WURU Finochietto"
 
 # ── Carpeta de proyecto → proyecto (monitoreo de archivos F1b) ──
+# Solo los proyectos de esta lista reciben digest diario.
 [proyectos_por_carpeta]
-'C:\Users\degiaian\OneDrive - ASE Conecta\CORPO - Gerencia de Proyectos Corporativos - Proyectos en curso\DevSecOps' = "DevSecOps"
-'C:\Users\degiaian\OneDrive - ASE Conecta\CORPO - Gerencia de Proyectos Corporativos - Proyectos en curso\Monitoreo' = "Monitoreo"
 'C:\Users\degiaian\OneDrive - ASE Conecta\CORPO - Gerencia de Proyectos Corporativos - Proyectos en curso\Salesforce HealthCloud' = "Programa Salesforce"
-'C:\Users\degiaian\OneDrive - ASE Conecta\CORPO - Seguridad-SI e INFRA - Obsolescencia' = "Obsolescencia"
 
 [archivos]
 extensiones_soportadas = [".docx", ".pdf", ".xlsx", ".xls"]
