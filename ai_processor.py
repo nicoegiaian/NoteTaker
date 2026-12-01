@@ -96,7 +96,9 @@ def _llamar_claude_con_retry(
         ValueError: Si se agotan los intentos o el error no es reintentable.
     """
     for intento in range(1, max_intentos + 1):
-        respuesta = requests.post(url, headers=headers, json=payload, verify=False, timeout=120)
+        # (conexion, lectura): una minuta larga con un modelo que razona puede
+        # tardar varios minutos en volver; 120s cortaba reuniones largas.
+        respuesta = requests.post(url, headers=headers, json=payload, verify=False, timeout=(15, 600))
 
         if respuesta.status_code == 200:
             return respuesta

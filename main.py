@@ -243,8 +243,14 @@ class WatcherRecordings(FileSystemEventHandler):
             self.en_proceso.discard(ruta)
             return
 
-        procesar_grabacion(ruta)
-        self.en_proceso.discard(ruta)
+        try:
+            procesar_grabacion(ruta)
+        except Exception:
+            # Ya quedo registrado y notificado en procesar_grabacion; si dejamos
+            # subir la excepcion, muere el hilo y la carpeta deja de vigilarse.
+            pass
+        finally:
+            self.en_proceso.discard(ruta)
 
     def _avisar_mp4(self, ruta: str):
         """
